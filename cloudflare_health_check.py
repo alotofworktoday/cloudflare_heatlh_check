@@ -945,6 +945,33 @@ SEVERITY_BG = {
     "medium": "rgba(253,126,20,.08)", "low": "rgba(255,193,7,.06)", "info": "rgba(13,202,240,.06)",
 }
 
+# ---------------------------
+# Roadmap — fases de implementación
+# ---------------------------
+# Cruce impacto (severidad) x esfuerzo → cuándo conviene abordar cada hallazgo.
+PHASES = {
+    "quick":   {"label": "Quick Wins",    "window": "0–2 semanas",  "color": "#28a745",
+                "desc": "Alto impacto y bajo esfuerzo: hacerlo primero."},
+    "corto":   {"label": "Corto Plazo",   "window": "2–4 semanas",  "color": "#fd7e14",
+                "desc": "Alto impacto: prioritario aunque requiera coordinación."},
+    "mediano": {"label": "Mediano Plazo", "window": "1–3 meses",    "color": "#0d6efd",
+                "desc": "Impacto medio o mayor esfuerzo: planificar en el próximo trimestre."},
+    "largo":   {"label": "Largo Plazo",   "window": "3–6 meses",    "color": "#6c757d",
+                "desc": "Impacto bajo: mejoras incrementales, sin urgencia."},
+}
+PHASE_ORDER = ["quick", "corto", "mediano", "largo"]
+
+def _roadmap_phase(severity: str, effort: str) -> str:
+    impact = "alto" if severity in ("critical", "high") else ("medio" if severity == "medium" else "bajo")
+    if impact == "bajo":
+        return "largo"
+    if effort == "bajo":
+        return "quick"
+    if impact == "alto":
+        return "corto"
+    return "mediano"
+
+
 def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict]:
     """Analiza toda la data recopilada y genera recomendaciones priorizadas."""
     recs = []
@@ -958,36 +985,36 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
         # ---- SSL/TLS ----
         ssl_mode = str(settings.get("ssl","")).lower()
         if ssl_mode in ("off", ""):
-            recs.append({"severity":"critical", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"critical", "effort":"bajo", "category":"SSL/TLS", "zone":zone,
                 "title": "SSL deshabilitado",
                 "detail": "El tráfico entre visitantes y Cloudflare no está cifrado.",
                 "mitigation": "Activar SSL modo 'Full (strict)' en SSL/TLS → Overview. Requiere un certificado válido en el origen."})
         elif ssl_mode == "flexible":
-            recs.append({"severity":"high", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"high", "effort":"medio", "category":"SSL/TLS", "zone":zone,
                 "title": "SSL en modo Flexible — tráfico al origen sin cifrar",
                 "detail": "El tráfico entre Cloudflare y el servidor origen viaja en texto plano (HTTP), permitiendo MITM en ese tramo.",
                 "mitigation": "Cambiar a 'Full (strict)'. Instalar un certificado de origen (Cloudflare Origin CA es gratuito) en el servidor web."})
         elif ssl_mode == "full":
-            recs.append({"severity":"medium", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"medium", "effort":"medio", "category":"SSL/TLS", "zone":zone,
                 "title": "SSL en modo Full — sin validación de certificado de origen",
                 "detail": "Cloudflare conecta por HTTPS al origen pero no valida el certificado. Un atacante podría interceptar con un certificado autofirmado.",
                 "mitigation": "Cambiar a 'Full (strict)' para validar el certificado del origen. Usar Cloudflare Origin CA si no tenés un certificado público."})
 
         min_tls = str(settings.get("min_tls_version","")).lower()
         if min_tls in ("1.0", "1.1"):
-            recs.append({"severity":"high", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"high", "effort":"bajo", "category":"SSL/TLS", "zone":zone,
                 "title": f"TLS mínimo en {min_tls} — versiones obsoletas y vulnerables",
                 "detail": f"TLS {min_tls} tiene vulnerabilidades conocidas (BEAST, POODLE). PCI DSS requiere TLS 1.2+.",
                 "mitigation": "En SSL/TLS → Edge Certificates, cambiar 'Minimum TLS Version' a 1.2."})
 
         if str(settings.get("always_use_https","")).lower() != "on":
-            recs.append({"severity":"high", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"high", "effort":"bajo", "category":"SSL/TLS", "zone":zone,
                 "title": "Always Use HTTPS deshabilitado",
                 "detail": "Los visitantes pueden acceder al sitio por HTTP sin ser redirigidos a HTTPS.",
                 "mitigation": "Activar 'Always Use HTTPS' en SSL/TLS → Edge Certificates."})
 
         if str(settings.get("automatic_https_rewrites","")).lower() != "on":
-            recs.append({"severity":"medium", "category":"SSL/TLS", "zone":zone,
+            recs.append({"severity":"medium", "effort":"bajo", "category":"SSL/TLS", "zone":zone,
                 "title": "HTTPS Rewrites deshabilitado",
                 "detail": "Links HTTP embebidos en el HTML no se convierten a HTTPS, causando mixed content warnings.",
                 "mitigation": "Activar 'Automatic HTTPS Rewrites' en SSL/TLS → Edge Certificates."})
@@ -1000,25 +1027,25 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
 
         active_managed = sum(1 for r in managed_rules if r.get("enabled", True))
         if not managed_rules or active_managed == 0:
-            recs.append({"severity":"critical", "category":"WAF", "zone":zone,
+            recs.append({"severity":"critical", "effort":"bajo", "category":"WAF", "zone":zone,
                 "title": "Sin WAF Managed Rules activas",
                 "detail": "La zona no tiene protección WAF contra ataques comunes (SQLi, XSS, RCE, LFI). Todo el tráfico malicioso pasa sin inspección.",
                 "mitigation": "En Security → WAF → Managed rules, activar 'Cloudflare Managed Ruleset' y 'Cloudflare OWASP Core Ruleset'. Empezar con acción 'Log' para evaluar falsos positivos antes de pasar a 'Block'."})
 
         if not custom_rules:
-            recs.append({"severity":"medium", "category":"WAF", "zone":zone,
+            recs.append({"severity":"medium", "effort":"medio", "category":"WAF", "zone":zone,
                 "title": "Sin Custom Rules de WAF",
                 "detail": "No hay reglas personalizadas para proteger endpoints específicos o bloquear patrones de ataque conocidos para esta aplicación.",
                 "mitigation": "Crear reglas custom para: bloquear acceso a rutas admin desde IPs no autorizadas, bloquear user agents maliciosos, proteger endpoints de login contra brute force."})
 
         if not rate_limiting:
-            recs.append({"severity":"high", "category":"WAF", "zone":zone,
+            recs.append({"severity":"high", "effort":"medio", "category":"WAF", "zone":zone,
                 "title": "Sin Rate Limiting configurado",
                 "detail": "No hay protección contra ataques de fuerza bruta, credential stuffing o abuso de APIs. Un atacante puede enviar requests ilimitados.",
                 "mitigation": "En Security → WAF → Rate limiting, crear reglas para: login endpoints (ej: 5 req/min por IP), APIs (ej: 100 req/min por IP), formularios de contacto."})
 
         if not ip_access:
-            recs.append({"severity":"low", "category":"WAF", "zone":zone,
+            recs.append({"severity":"low", "effort":"bajo", "category":"WAF", "zone":zone,
                 "title": "Sin IP Access Rules",
                 "detail": "No hay IPs bloqueadas ni allowlists configuradas. Útil para bloquear IPs maliciosas conocidas o restringir acceso admin.",
                 "mitigation": "Considerar agregar reglas de IP access para: bloquear rangos de IPs de países no relevantes, whitelist de IPs de oficina para paneles admin."})
@@ -1030,44 +1057,44 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
         dnssec = z.get("dnssec", {})
 
         if not spf:
-            recs.append({"severity":"high", "category":"Email Security", "zone":zone,
+            recs.append({"severity":"high", "effort":"bajo", "category":"Email Security", "zone":zone,
                 "title": "Sin registro SPF — vulnerable a email spoofing",
                 "detail": "Cualquier servidor puede enviar emails suplantando el dominio. Los atacantes pueden usarlo para phishing.",
                 "mitigation": "Agregar registro TXT en la raíz del dominio: 'v=spf1 include:_spf.google.com ~all' (ajustar según tu proveedor de email). Si no se usa email: 'v=spf1 -all'."})
 
         if not dmarc:
-            recs.append({"severity":"high", "category":"Email Security", "zone":zone,
+            recs.append({"severity":"high", "effort":"medio", "category":"Email Security", "zone":zone,
                 "title": "Sin registro DMARC",
                 "detail": "Sin DMARC, no hay política definida para emails que fallan SPF/DKIM. Los proveedores no saben qué hacer con emails sospechosos.",
                 "mitigation": "Agregar registro TXT en _dmarc.{zone}: 'v=DMARC1; p=quarantine; rua=mailto:dmarc@{zone}'. Empezar con p=none para monitorear."})
 
         if not dkim:
-            recs.append({"severity":"medium", "category":"Email Security", "zone":zone,
+            recs.append({"severity":"medium", "effort":"medio", "category":"Email Security", "zone":zone,
                 "title": "Sin registro DKIM",
                 "detail": "Los emails salientes no están firmados digitalmente. Reduce la confianza y puede afectar la entrega.",
                 "mitigation": "Configurar DKIM en el proveedor de email (Google Workspace, M365, etc.) y publicar la clave pública como registro TXT en DNS."})
 
         if dnssec.get("status") != "active":
-            recs.append({"severity":"medium", "category":"DNS", "zone":zone,
+            recs.append({"severity":"medium", "effort":"bajo", "category":"DNS", "zone":zone,
                 "title": f"DNSSEC no activo (estado: {dnssec.get('status','desconocido')})",
                 "detail": "Sin DNSSEC, las respuestas DNS pueden ser falsificadas (DNS spoofing/cache poisoning).",
                 "mitigation": "Activar DNSSEC en DNS → Settings. Cloudflare lo configura automáticamente, solo necesitás agregar el registro DS en el registrar."})
 
         # ---- Performance ----
         if str(settings.get("http3","")).lower() != "on":
-            recs.append({"severity":"low", "category":"Performance", "zone":zone,
+            recs.append({"severity":"low", "effort":"bajo", "category":"Performance", "zone":zone,
                 "title": "HTTP/3 (QUIC) deshabilitado",
                 "detail": "HTTP/3 reduce latencia especialmente en redes móviles y conexiones con pérdida de paquetes.",
                 "mitigation": "Activar HTTP/3 en Network → HTTP/3 (QUIC). No tiene contraindicaciones."})
 
         if str(settings.get("brotli","")).lower() != "on":
-            recs.append({"severity":"low", "category":"Performance", "zone":zone,
+            recs.append({"severity":"low", "effort":"bajo", "category":"Performance", "zone":zone,
                 "title": "Compresión Brotli deshabilitada",
                 "detail": "Brotli comprime 15-25% mejor que gzip, reduciendo tiempos de carga.",
                 "mitigation": "Activar Brotli en Speed → Optimization → Content Optimization."})
 
         if str(settings.get("early_hints","")).lower() != "on":
-            recs.append({"severity":"info", "category":"Performance", "zone":zone,
+            recs.append({"severity":"info", "effort":"bajo", "category":"Performance", "zone":zone,
                 "title": "Early Hints (103) deshabilitado",
                 "detail": "Early Hints permite al browser precargar recursos antes de que el servidor responda.",
                 "mitigation": "Activar Early Hints en Speed → Optimization → Content Optimization."})
@@ -1076,7 +1103,7 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
         minify = settings.get("minify", {})
         if isinstance(minify, dict):
             if not all(v == "on" for v in minify.values()):
-                recs.append({"severity":"low", "category":"Performance", "zone":zone,
+                recs.append({"severity":"low", "effort":"bajo", "category":"Performance", "zone":zone,
                     "title": "Minificación parcial o deshabilitada",
                     "detail": f"Minify actual: {', '.join(f'{k}={v}' for k,v in minify.items())}. Minificar reduce el tamaño de transferencia.",
                     "mitigation": "Activar minificación de JS, CSS y HTML en Speed → Optimization → Content Optimization."})
@@ -1084,13 +1111,13 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
         # ---- Security settings ----
         sec_level = str(settings.get("security_level","")).lower()
         if sec_level in ("essentially_off", "off"):
-            recs.append({"severity":"high", "category":"Security", "zone":zone,
+            recs.append({"severity":"high", "effort":"bajo", "category":"Security", "zone":zone,
                 "title": f"Nivel de seguridad en '{sec_level}'",
                 "detail": "El challenge de Cloudflare está deshabilitado. Los bots y atacantes no reciben ningún challenge.",
                 "mitigation": "Cambiar Security Level a 'Medium' o 'High' en Security → Settings."})
 
         if str(settings.get("browser_check","")).lower() != "on":
-            recs.append({"severity":"medium", "category":"Security", "zone":zone,
+            recs.append({"severity":"medium", "effort":"bajo", "category":"Security", "zone":zone,
                 "title": "Browser Integrity Check deshabilitado",
                 "detail": "No se inspeccionan las cabeceras HTTP para detectar bots.",
                 "mitigation": "Activar 'Browser Integrity Check' en Security → Settings."})
@@ -1107,7 +1134,7 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
     apps_no_policy = [a for a in apps if a.get("policies_count",0) == 0]
     if apps_no_policy:
         names = ", ".join(a.get("name","?") for a in apps_no_policy[:5])
-        recs.append({"severity":"critical", "category":"Zero Trust", "zone":"Account",
+        recs.append({"severity":"critical", "effort":"medio", "category":"Zero Trust", "zone":"Account",
             "title": f"{len(apps_no_policy)} Access App(s) sin políticas de acceso",
             "detail": f"Las siguientes apps no tienen políticas: {names}. Sin políticas, la app puede ser accesible sin autenticación.",
             "mitigation": "Para cada app, crear al menos una política con decisión 'Allow' que requiera autenticación vía el IdP configurado."})
@@ -1116,7 +1143,7 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
     tunnels_down = [t for t in tunnels if t.get("status") not in ("healthy", "")]
     if tunnels_down:
         names = ", ".join(t.get("name","?") for t in tunnels_down)
-        recs.append({"severity":"high", "category":"Zero Trust", "zone":"Account",
+        recs.append({"severity":"high", "effort":"medio", "category":"Zero Trust", "zone":"Account",
             "title": f"{len(tunnels_down)} Tunnel(s) no saludable(s)",
             "detail": f"Tunnels con problemas: {names}. Las aplicaciones que dependen de estos tunnels pueden no ser accesibles.",
             "mitigation": "Verificar el servicio cloudflared en el servidor origen. Revisar logs con 'cloudflared tunnel info'. Reiniciar el connector si es necesario."})
@@ -1124,24 +1151,31 @@ def generate_recommendations(zones_data: list[dict], zt_data: dict) -> list[dict
     # Sin Gateway rules
     active_gw = sum(1 for r in gw_rules if r.get("enabled", True))
     if not gw_rules:
-        recs.append({"severity":"medium", "category":"Zero Trust", "zone":"Account",
+        recs.append({"severity":"medium", "effort":"alto", "category":"Zero Trust", "zone":"Account",
             "title": "Sin reglas de Gateway configuradas",
             "detail": "No hay políticas de filtrado DNS/HTTP/Network. Los dispositivos WARP no tienen protección de contenido.",
             "mitigation": "Configurar reglas de Gateway en Zero Trust → Gateway → Firewall Policies: bloquear categorías maliciosas (malware, phishing, C2), restringir acceso a apps SaaS no autorizadas."})
 
     # Sin IdP
     if not idps:
-        recs.append({"severity":"high", "category":"Zero Trust", "zone":"Account",
+        recs.append({"severity":"high", "effort":"alto", "category":"Zero Trust", "zone":"Account",
             "title": "Sin Identity Provider configurado",
             "detail": "No hay proveedores de identidad para autenticar usuarios en Access Applications.",
             "mitigation": "Configurar al menos un IdP (Azure AD, Okta, Google Workspace, GitHub) en Zero Trust → Settings → Authentication."})
 
     # Pocos devices WARP
     if devices.get("total", 0) == 0 and (apps or gw_rules):
-        recs.append({"severity":"medium", "category":"Zero Trust", "zone":"Account",
+        recs.append({"severity":"medium", "effort":"alto", "category":"Zero Trust", "zone":"Account",
             "title": "Sin dispositivos WARP registrados",
             "detail": "No hay dispositivos con el agente WARP instalado. Los usuarios no tienen protección de Gateway ni acceso privado vía WARP.",
             "mitigation": "Desplegar el cliente WARP en los dispositivos corporativos. Usar MDM para instalación masiva. Configurar device enrollment rules en Zero Trust → Devices."})
+
+    # Asignar fase de roadmap según impacto (severidad) x esfuerzo
+    for r in recs:
+        phase_key = _roadmap_phase(r.get("severity", "info"), r.get("effort", "medio"))
+        r["phase"] = phase_key
+        r["phase_label"] = PHASES[phase_key]["label"]
+        r["phase_window"] = PHASES[phase_key]["window"]
 
     # Sort by severity
     recs.sort(key=lambda r: SEVERITY_ORDER.get(r.get("severity","info"), 99))
@@ -1232,6 +1266,63 @@ def _generate_recommendations_html(recs: list[dict]) -> str:
         </table>
       </div>
     </div>
+  </div>
+</section>"""
+
+
+EFFORT_LABELS = {"bajo": "Bajo", "medio": "Medio", "alto": "Alto"}
+EFFORT_COLORS = {"bajo": "#28a745", "medio": "#fd7e14", "alto": "#dc3545"}
+
+def _generate_roadmap_html(recs: list[dict]) -> str:
+    """Genera el roadmap de implementación: hallazgos agrupados en 4 fases (kanban)."""
+    if not recs:
+        return ""
+
+    by_phase = {k: [r for r in recs if r.get("phase") == k] for k in PHASE_ORDER}
+
+    cols_html = ""
+    for key in PHASE_ORDER:
+        phase = PHASES[key]
+        items = sorted(by_phase[key], key=lambda r: SEVERITY_ORDER.get(r.get("severity","info"), 99))
+        cards = ""
+        for r in items:
+            sev = r.get("severity", "info")
+            effort = r.get("effort", "medio")
+            cards += (
+                f'<div class="card mb-2" style="border-left:4px solid {SEVERITY_COLORS.get(sev,"#6c757d")}">'
+                f'<div class="card-body p-2">'
+                f'<div class="d-flex justify-content-between align-items-start mb-1">'
+                f'<span class="badge" style="background:{SEVERITY_COLORS.get(sev,"#6c757d")};font-size:.68rem">{sev.upper()}</span>'
+                f'<span class="badge" style="background:{EFFORT_COLORS.get(effort,"#6c757d")};font-size:.68rem">Esfuerzo: {EFFORT_LABELS.get(effort,effort)}</span>'
+                f'</div>'
+                f'<div style="font-size:.82rem;font-weight:700">{r.get("title","")}</div>'
+                f'<div style="font-size:.72rem;color:#6c757d">{r.get("category","")} · {r.get("zone","")}</div>'
+                f'</div></div>'
+            )
+        if not cards:
+            cards = '<div class="text-muted text-center py-3" style="font-size:.8rem">Sin hallazgos en esta fase</div>'
+        cols_html += f"""
+    <div class="col-md-3">
+      <div class="card h-100">
+        <div class="card-header" style="border-top:4px solid {phase['color']}">
+          <div style="font-weight:700">{phase['label']}</div>
+          <div style="font-size:.72rem;color:#6c757d">{phase['window']} · {len(items)} hallazgo(s)</div>
+        </div>
+        <div class="card-body" style="max-height:520px;overflow-y:auto;background:#fafafa">
+          {cards}
+        </div>
+        <div class="card-footer" style="font-size:.72rem;color:#6c757d;background:#fff">{phase['desc']}</div>
+      </div>
+    </div>"""
+
+    return f"""
+<section id="roadmap" class="mb-5">
+  <div class="section-title">Roadmap de Recomendaciones</div>
+  <p class="text-muted" style="font-size:.85rem;margin-top:-.5rem">
+    Los {len(recs)} hallazgos organizados por impacto y esfuerzo, para planificar la remediación en el tiempo.
+  </p>
+  <div class="row g-3">
+    {cols_html}
   </div>
 </section>"""
 
@@ -1494,6 +1585,7 @@ def generate_html_report(
 ) -> str:
     report_date = datetime.now().strftime("%Y-%m-%d %H:%M")
     title       = f"Cloudflare Health Check — {client_name or 'Reporte'}"
+    _recs       = generate_recommendations(zones_data, zt_data or _empty_zt())
 
     # Account summary
     account_rows = []
@@ -1874,27 +1966,90 @@ new Chart(document.getElementById('chart_trend_{sec_id}'), {{
     body {{ background:#f5f5f7; font-family:'Segoe UI',system-ui,sans-serif; }}
     .navbar {{ background:var(--cf-dark) !important; border-bottom:3px solid var(--cf-orange); }}
     .navbar-brand {{ color:#fff !important; font-weight:700; }}
+    /* — Navbar links — */
     .navbar .nav-link {{ color:rgba(255,255,255,.75) !important; font-size:.85rem; }}
     .navbar .nav-link:hover {{ color:#fff !important; }}
-    .nav-tabs .nav-link {{ color:#495057 !important; font-size:.85rem; }}
-    .nav-tabs .nav-link:hover {{ color:var(--cf-orange) !important; }}
-    .nav-tabs .nav-link.active {{ color:var(--cf-orange) !important; font-weight:600;
-        border-color: #dee2e6 #dee2e6 #fff !important; }}
+
+    /* — Zone tabs (Seguridad, Performance, DNS, WAF, Analytics) — */
+    .nav-tabs {{
+      background: #f0f0f2;
+      border-bottom: 2px solid #dee2e6;
+      padding-top: .4rem !important;
+      padding-bottom: 0 !important;
+    }}
+    .nav-tabs .nav-link {{
+      color: #555 !important;
+      font-size: .82rem;
+      font-weight: 500;
+      border: none !important;
+      border-radius: 6px 6px 0 0 !important;
+      padding: .5rem 1rem;
+      margin-bottom: -2px;
+      transition: all .15s;
+    }}
+    .nav-tabs .nav-link:hover {{
+      color: var(--cf-orange) !important;
+      background: rgba(244,129,32,.08);
+    }}
+    .nav-tabs .nav-link.active {{
+      color: var(--cf-orange) !important;
+      font-weight: 700;
+      background: #fff !important;
+      border: 2px solid #dee2e6 !important;
+      border-bottom-color: #fff !important;
+    }}
+
+    /* — Section titles — */
     .section-title {{
       font-size:1.05rem; font-weight:700; text-transform:uppercase;
       letter-spacing:.5px; color:var(--cf-orange); border-left:4px solid var(--cf-orange);
       padding-left:.6rem; margin-bottom:1rem;
     }}
-    .card {{ border:none; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,.07); }}
-    .card-header {{ background:transparent; border-bottom:1px solid #e9ecef;
-                    font-weight:600; font-size:.9rem; }}
+
+    /* — Cards — */
+    .card {{
+      border:none; border-radius:10px;
+      box-shadow:0 2px 8px rgba(0,0,0,.07);
+      background:#fff;
+    }}
+    .card-header {{
+      background:#fafafa; border-bottom:1px solid #e9ecef;
+      font-weight:600; font-size:.9rem;
+    }}
+
+    /* — KPI cards — */
     .kpi-card {{ border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,.08); }}
     .kpi-number {{ font-size:2rem; font-weight:700; line-height:1; }}
-    .kpi-label {{ font-size:.78rem; text-transform:uppercase; letter-spacing:.4px;
-                  color:#6c757d; margin-top:.2rem; }}
+    .kpi-label {{
+      font-size:.78rem; text-transform:uppercase; letter-spacing:.4px;
+      color:#6c757d; margin-top:.2rem;
+    }}
+
+    /* — Tab content area — */
+    .tab-content {{
+      background:#fff;
+      border-left: 1px solid #dee2e6;
+      border-right: 1px solid #dee2e6;
+      border-bottom: 1px solid #dee2e6;
+      border-radius: 0 0 8px 8px;
+    }}
+
+    /* — Evaluation table rows — */
+    .eval-good {{ background:rgba(40,167,69,.06); }}
+    .eval-warn {{ background:rgba(255,193,7,.10); }}
+    .eval-bad  {{ background:rgba(220,53,69,.07); }}
+
     .chart-container-trend {{ position:relative; height:200px; }}
-    footer {{ background:var(--cf-dark); color:rgba(255,255,255,.4);
-              font-size:.78rem; padding:1rem 2rem; margin-top:3rem; }}
+
+    footer {{
+      background:var(--cf-dark); color:rgba(255,255,255,.4);
+      font-size:.78rem; padding:1rem 2rem; margin-top:3rem;
+    }}
+
+    /* — Scrollbar styling — */
+    .table-responsive::-webkit-scrollbar {{ width:6px; }}
+    .table-responsive::-webkit-scrollbar-thumb {{ background:#ccc; border-radius:3px; }}
+
     @media print {{
       .no-print {{ display:none !important; }}
       .card {{ break-inside:avoid; }}
@@ -1915,6 +2070,7 @@ new Chart(document.getElementById('chart_trend_{sec_id}'), {{
     <div class="d-flex gap-3 align-items-center">
       <a class="nav-link" href="#summary">Resumen</a>
       <a class="nav-link" href="#recommendations">Recomendaciones</a>
+      <a class="nav-link" href="#roadmap">Roadmap</a>
       <a class="nav-link" href="#zones">Zonas</a>
       <a class="nav-link" href="#zerotrust">Zero Trust</a>
       <a class="nav-link" href="#analytics">Analytics</a>
@@ -2038,7 +2194,10 @@ new Chart(document.getElementById('chart_trend_{sec_id}'), {{
 </section>
 
 <!-- SECTION 1.5: RECOMMENDATIONS -->
-{_generate_recommendations_html(generate_recommendations(zones_data, zt_data or _empty_zt()))}
+{_generate_recommendations_html(_recs)}
+
+<!-- SECTION 1.6: ROADMAP -->
+{_generate_roadmap_html(_recs)}
 
 <!-- SECTION 2: ZONES -->
 <section id="zones" class="mb-5">
@@ -2330,6 +2489,22 @@ def main():
                 "mitigation": r.get("mitigation",""),
             } for r in recs]
             pd.DataFrame(recs_rows).to_excel(w, index=False, sheet_name="Recommendations")
+
+            # Roadmap — mismos hallazgos agrupados por fase, para seguimiento de proyecto
+            roadmap_rows = [{
+                "fase":       r.get("phase_label",""),
+                "ventana":    r.get("phase_window",""),
+                "severity":   r.get("severity",""),
+                "esfuerzo":   EFFORT_LABELS.get(r.get("effort",""), r.get("effort","")),
+                "category":   r.get("category",""),
+                "zone":       r.get("zone",""),
+                "finding":    r.get("title",""),
+                "mitigation": r.get("mitigation",""),
+                "owner":      "",
+                "target_date": "",
+            } for r in sorted(recs, key=lambda r: (PHASE_ORDER.index(r.get("phase","largo")),
+                                                    SEVERITY_ORDER.get(r.get("severity","info"), 99)))]
+            pd.DataFrame(roadmap_rows).to_excel(w, index=False, sheet_name="Roadmap")
 
         # Zero Trust - Access Apps
         zt_apps_rows = []
